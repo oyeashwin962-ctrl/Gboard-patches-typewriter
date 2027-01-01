@@ -1994,6 +1994,30 @@
       ]
     },
     {
+      "feature_id": "typewriter_effect",
+      "public_patch_name": "Typewriter Effect",
+      "feature_marker": "dev.jason.gboardpatches.feature.typewriter",
+      "target_family_ids": [],
+      "migration_scope": "version-neutral-extension",
+      "consumer_files": [
+        "patches/src/main/kotlin/dev/jason/gboardpatches/patches/gboard/features/typewriter/GboardTypewriterBytecodePatch.kt",
+        "patches/src/main/kotlin/dev/jason/gboardpatches/patches/gboard/features/typewriter/GboardTypewriterFeatureMarkerPatch.kt",
+        "patches/src/main/kotlin/dev/jason/gboardpatches/patches/gboard/registry/GboardPatchRegistry.kt"
+      ],
+      "contributions": [
+        {
+          "contribution_id": "typewriter_effect.dispatch",
+          "anchor_family_id": "dedicated_bytecode",
+          "phase": "dedicated",
+          "order": 1990,
+          "required_bindings": [],
+          "runtime_calls": [
+            "TYPEWRITER_RUNTIME_ON_TOUCH"
+          ]
+        }
+      ]
+    },
+    {
       "feature_id": "use_bluetooth_microphone",
       "public_patch_name": "Use Bluetooth Microphone",
       "feature_marker": "dev.jason.gboardpatches.feature.bluetooth_microphone",

@@ -16,7 +16,6 @@ import android.widget.FrameLayout;
 
 import java.util.Random;
 
-import dev.jason.gboardpatches.extension.R;
 import dev.jason.gboardpatches.extension.settings.GboardPatchesSettings;
 
 /**
@@ -53,6 +52,8 @@ public final class GboardTypewriterRuntime {
     private static int spaceId;
     private static int enterId;
     private static boolean soundsLoaded;
+    private static boolean soundDisabled;
+    private static boolean effectDisabled;
 
     private static long lastSettingsReadMs = -SETTINGS_CACHE_MS;
     private static boolean cachedSoundEnabled;
@@ -66,6 +67,20 @@ public final class GboardTypewriterRuntime {
 
     /** Passive observer entry point injected by the bytecode patch. */
     public static void onTouch(View inputView, MotionEvent event) {
+        // Absolute safety net: this observer runs inside Gboard's touch
+        // dispatch. Nothing here may ever crash the keyboard; any failure
+        // disables the effect for the rest of the process instead.
+        if (effectDisabled) {
+            return;
+        }
+        try {
+            onTouchInternal(inputView, event);
+        } catch (Throwable failure) {
+            effectDisabled = true;
+        }
+    }
+
+    private static void onTouchInternal(View inputView, MotionEvent event) {
         if (inputView == null || event == null) {
             return;
         }
@@ -109,6 +124,18 @@ public final class GboardTypewriterRuntime {
     // ------------------------------------------------------------------ sound
 
     private static void playKeySound(Context context, View inputView, float x, float y) {
+        if (soundDisabled) {
+            return;
+        }
+        try {
+            playKeySoundInternal(context, inputView, x, y);
+        } catch (Throwable failure) {
+            // Sound is decorative: disable it permanently, keep typing.
+            soundDisabled = true;
+        }
+    }
+
+    private static void playKeySoundInternal(Context context, View inputView, float x, float y) {
         long now = SystemClock.elapsedRealtime();
         if (now - lastSoundMs < MIN_SOUND_INTERVAL_MS) {
             return;
@@ -150,40 +177,90 @@ public final class GboardTypewriterRuntime {
                 return spaceId;
             }
         }
+        if (clackIds == null || clackIds.length == 0) {
+            return 0;
+        }
         return clackIds[RANDOM.nextInt(clackIds.length)];
     }
 
     private static synchronized void ensureSoundPool(Context context) {
-        if (soundPool != null) {
+        if (soundPool != null || soundDisabled) {
             return;
         }
-        AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build();
-        soundPool = new SoundPool.Builder()
-                .setMaxStreams(6)
-                .setAudioAttributes(attributes)
-                .build();
-        Context appContext = context.getApplicationContext();
-        clackIds = new int[]{
-                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_1, 1),
-                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_2, 1),
-                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_3, 1),
-                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_4, 1),
-        };
-        spaceId = soundPool.load(appContext, R.raw.gboard_patches_typewriter_space, 1);
-        enterId = soundPool.load(appContext, R.raw.gboard_patches_typewriter_enter, 1);
-        soundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
-            if (status == 0) {
-                soundsLoaded = true;
+        try {
+            AudioAttributes attributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            SoundPool pool = new SoundPool.Builder()
+                    .setMaxStreams(6)
+                    .setAudioAttributes(attributes)
+                    .build();
+            Context appContext = context.getApplicationContext();
+            if (appContext == null) {
+                appContext = context;
             }
-        });
+            // Resolve raw resources by name at runtime. Compiled extension
+            // R ids are not guaranteed to match the ids assigned when the
+            // resources are merged into the patched Gboard APK, and loading
+            // a stale id throws Resources.NotFoundException inside touch
+            // dispatch, which crashes the keyboard.
+            int[] loadedClacks = new int[4];
+            for (int i = 0; i < loadedClacks.length; i++) {
+                loadedClacks[i] = loadRawByName(pool, appContext,
+                        "gboard_patches_typewriter_clack_" + (i + 1));
+            }
+            int loadedSpace = loadRawByName(pool, appContext,
+                    "gboard_patches_typewriter_space");
+            int loadedEnter = loadRawByName(pool, appContext,
+                    "gboard_patches_typewriter_enter");
+            pool.setOnLoadCompleteListener((p, sampleId, status) -> {
+                if (status == 0) {
+                    soundsLoaded = true;
+                }
+            });
+            clackIds = loadedClacks;
+            spaceId = loadedSpace;
+            enterId = loadedEnter;
+            soundPool = pool;
+        } catch (Throwable failure) {
+            soundDisabled = true;
+            soundPool = null;
+            clackIds = null;
+            soundsLoaded = false;
+        }
+    }
+
+    private static int loadRawByName(SoundPool pool, Context context, String name) {
+        int resId = context.getResources().getIdentifier(
+                name, "raw", context.getPackageName());
+        if (resId == 0) {
+            // Resource missing from the patched APK: no sound, no crash.
+            throw new IllegalStateException("Missing raw resource " + name);
+        }
+        int soundId = pool.load(context, resId, 1);
+        if (soundId == 0) {
+            throw new IllegalStateException("SoundPool refused " + name);
+        }
+        return soundId;
     }
 
     // -------------------------------------------------------------- animation
 
     private static void animateKeyPress(View inputView, float x, float y, float density) {
+        try {
+            animateKeyPressInternal(inputView, x, y, density);
+        } catch (Throwable ignored) {
+            // Animation is decorative; never let it break typing.
+            try {
+                inputView.animate().cancel();
+                inputView.setTranslationY(0f);
+            } catch (Throwable ignoredAgain) {
+            }
+        }
+    }
+
+    private static void animateKeyPressInternal(View inputView, float x, float y, float density) {
         View target = deepestChildAt(inputView, x, y);
         if (target == null || target == inputView
                 || target.getWidth() > inputView.getWidth() * 0.6f) {
@@ -251,6 +328,14 @@ public final class GboardTypewriterRuntime {
      * the built-in animation is missing. Never intercepts touches.
      */
     private static void showMicGlowWave(View inputView, float density) {
+        try {
+            showMicGlowWaveInternal(inputView, density);
+        } catch (Throwable ignored) {
+            // Decorative overlay only.
+        }
+    }
+
+    private static void showMicGlowWaveInternal(View inputView, float density) {
         if (!(inputView instanceof ViewGroup group) || inputView.getWidth() == 0) {
             return;
         }
@@ -295,9 +380,13 @@ public final class GboardTypewriterRuntime {
             return;
         }
         lastSettingsReadMs = now;
-        cachedSoundEnabled = GboardTypewriterSettings.readSoundEnabled(context);
-        cachedAnimationEnabled = GboardTypewriterSettings.readAnimationEnabled(context);
-        cachedMicGlowEnabled = GboardTypewriterSettings.readMicGlowEnabled(context);
-        cachedVolume = GboardTypewriterSettings.readVolume(context);
+        try {
+            cachedSoundEnabled = GboardTypewriterSettings.readSoundEnabled(context);
+            cachedAnimationEnabled = GboardTypewriterSettings.readAnimationEnabled(context);
+            cachedMicGlowEnabled = GboardTypewriterSettings.readMicGlowEnabled(context);
+            cachedVolume = GboardTypewriterSettings.readVolume(context);
+        } catch (Throwable failure) {
+            // Keep previous cached values; defaults are safe.
+        }
     }
 }

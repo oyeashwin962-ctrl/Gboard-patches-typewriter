@@ -63,6 +63,9 @@ public final class GboardTypewriterRuntime {
     private static boolean cachedGlassEnabled = true;
     private static int cachedTheme = GboardTypewriterSettings.DEFAULT_THEME;
     private static View glassShineView;
+    private static GradientDrawable glassDrawable;
+    private static int glassDrawableTheme = -1;
+    private static int glassDrawableSize;
     private static int cachedVolume = GboardTypewriterSettings.DEFAULT_VOLUME;
     private static long lastSoundMs;
 
@@ -372,17 +375,27 @@ public final class GboardTypewriterRuntime {
             shine.setFocusable(false);
             glassShineView = shine;
         }
-        int tint = glassTintForTheme(cachedTheme);
-        GradientDrawable background = new GradientDrawable();
-        background.setShape(GradientDrawable.OVAL);
-        background.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        background.setGradientRadius(size / 2f);
-        background.setColors(new int[]{
-                Color.argb(120, Color.red(tint), Color.green(tint), Color.blue(tint)),
-                Color.argb(45, Color.red(tint), Color.green(tint), Color.blue(tint)),
-                Color.TRANSPARENT,
-        });
-        shine.setBackground(background);
+        // Reuse one drawable: allocating per tap (emoji bar, fast typing)
+        // causes GC jank. Rebuild only when theme or size changes.
+        if (glassDrawable == null || glassDrawableTheme != cachedTheme
+                || glassDrawableSize != size) {
+            int tint = glassTintForTheme(cachedTheme);
+            GradientDrawable background = new GradientDrawable();
+            background.setShape(GradientDrawable.OVAL);
+            background.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+            background.setGradientRadius(size / 2f);
+            background.setColors(new int[]{
+                    Color.argb(120, Color.red(tint), Color.green(tint), Color.blue(tint)),
+                    Color.argb(45, Color.red(tint), Color.green(tint), Color.blue(tint)),
+                    Color.TRANSPARENT,
+            });
+            glassDrawable = background;
+            glassDrawableTheme = cachedTheme;
+            glassDrawableSize = size;
+        }
+        if (shine.getBackground() != glassDrawable) {
+            shine.setBackground(glassDrawable);
+        }
         shine.animate().cancel();
         if (shine.getParent() != group) {
             if (shine.getParent() instanceof ViewGroup oldParent) {

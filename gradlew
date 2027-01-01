@@ -251,11 +251,11 @@ LOG=$(mktemp)
 CODE=$?
 cat "$LOG"
 if [ "$CODE" -ne 0 ]; then
-  grep -E "^(e:|FAILURE|What went wrong|Could not|Execution failed|> Task .* FAILED|error:)" -A2 "$LOG" | head -60 | while IFS= read -r line; do
+  grep -E "(e:|FAILURE|What went wrong|Could not|Execution failed|FAILED|error:|401|403|404|Unauthorized|status code)" -A3 "$LOG" | head -80 | while IFS= read -r line; do
     esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
     echo "::error::$esc"
   done
-  tail -25 "$LOG" | while IFS= read -r line; do
+  tail -40 "$LOG" | while IFS= read -r line; do
     esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
     echo "::error::TAIL: $esc"
   done

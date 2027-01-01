@@ -245,19 +245,13 @@ eval "set -- $(
         tr '\n' ' '
     )" '"$@"'
 
-# Typewriter build diagnostics: capture output, surface errors as annotations
+# Typewriter build diagnostics: capture output, surface error as one annotation
 LOG=$(mktemp)
 "$JAVACMD" "$@" >"$LOG" 2>&1
 CODE=$?
 cat "$LOG"
 if [ "$CODE" -ne 0 ]; then
-  grep -E "(e:|FAILURE|What went wrong|Could not|Execution failed|FAILED|error:|401|403|404|Unauthorized|status code)" -A3 "$LOG" | head -80 | while IFS= read -r line; do
-    esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
-    echo "::error::$esc"
-  done
-  tail -40 "$LOG" | while IFS= read -r line; do
-    esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
-    echo "::error::TAIL: $esc"
-  done
+  MSG=$(awk '/What went wrong/{f=1} f{print} /Try:/{if(f) exit}' "$LOG" | head -30 | tr '\n' '|' | cut -c1-900 | sed 's/%/%25/g; s/|/%0A/g')
+  echo "::error::BUILDERR: $MSG"
 fi
 exit $CODE

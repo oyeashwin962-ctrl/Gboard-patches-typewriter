@@ -252,6 +252,19 @@ CODE=$?
 cat "$LOG"
 if [ "$CODE" -ne 0 ]; then
   MSG=$(awk '/What went wrong/{f=1} f{print} /Try:/{if(f) exit}' "$LOG" | head -30 | tr '\n' '|' | cut -c1-900 | sed 's/%/%25/g; s/|/%0A/g')
+  TESTS=$(python3 -c "
+import glob,xml.etree.ElementTree as ET
+out=[]
+for f in glob.glob('patches/build/test-results/test/*.xml'):
+    try: r=ET.parse(f).getroot()
+    except Exception: continue
+    for tc in r.iter('testcase'):
+        for fail in list(tc):
+            if fail.tag in ('failure','error'):
+                out.append(tc.get('classname','')+'.'+tc.get('name','')+' :: '+(fail.get('message') or '')[:200])
+print('|'.join(out[:6]))
+" 2>/dev/null | tr '\n' '|' | cut -c1-1200 | sed 's/%/%25/g; s/|/%0A/g')
+  MSG="$MSG FAILEDTESTS: $TESTS"
   echo "::error::BUILDERR: $MSG"
 fi
 exit $CODE

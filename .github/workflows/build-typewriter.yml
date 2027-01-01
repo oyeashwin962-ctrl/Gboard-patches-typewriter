@@ -1,0 +1,67 @@
+name: Build Typewriter patch bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    name: Build .mpp bundle
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Restore binary assets from upstream (GPL-3.0)
+        run: |
+          curl -sL https://codeload.github.com/jasonwu1994/Gboard-patches/tar.gz/3b08fa03c6d4e077ce15ab41bac74cb0c831e7fb -o /tmp/upstream.tar.gz
+          mkdir -p /tmp/upstream && tar -xzf /tmp/upstream.tar.gz -C /tmp/upstream --strip-components=1
+          python3 - <<'EOF'
+          import os, shutil
+          src_root="/tmp/upstream"
+          copied=0
+          for root,dirs,files in os.walk(src_root):
+              if ".git" in dirs: dirs.remove(".git")
+              for name in files:
+                  sp=os.path.join(root,name)
+                  rel=os.path.relpath(sp,src_root)
+                  if rel.startswith("release-assets/"): continue
+                  data=open(sp,'rb').read()
+                  try:
+                      data.decode('utf-8'); continue
+                  except UnicodeDecodeError:
+                      pass
+                  dp=os.path.join(os.getcwd(),rel)
+                  os.makedirs(os.path.dirname(dp),exist_ok=True)
+                  shutil.copyfile(sp,dp); copied+=1
+          print("binary assets restored:",copied)
+          EOF
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Generate typewriter sound assets
+        run: python3 tools/generate_typewriter_sounds.py
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build patch bundle
+        env:
+          GITHUB_ACTOR: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew :patches:buildAndroid generatePatchesList
+
+      - name: Upload .mpp bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: gboard-typewriter-patches-mpp
+          path: patches/build/libs/*.mpp
+          if-no-files-found: error

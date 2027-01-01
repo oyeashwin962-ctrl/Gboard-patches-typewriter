@@ -1431,6 +1431,10 @@
     <string name="gboard_patches_typewriter_animation_summary">Keys dip and spring back like a typewriter key lever.</string>
     <string name="gboard_patches_typewriter_volume_title">Sound volume</string>
     <string name="gboard_patches_typewriter_volume_summary">Volume of the typewriter clack sound.</string>
+    <string name="gboard_patches_typewriter_glass_title">Glass shine effect</string>
+    <string name="gboard_patches_typewriter_glass_summary">Soft glass light blooms on the key you press, like a glass typewriter keycap.</string>
+    <string name="gboard_patches_typewriter_theme_title">Typewriter look theme</string>
+    <string name="gboard_patches_typewriter_theme_summary">Tap to change the look: Clack Silver, Dark Glass, Vintage Cream or iPhone Light. Pair it with the matching theme zip in Gboard Theme settings for the full keyboard colours.</string>
     <string name="gboard_patches_typewriter_mic_glow_title">Microphone glow wave (experimental)</string>
     <string name="gboard_patches_typewriter_mic_glow_summary">Draw a purple glow wave along the top edge when the microphone area is tapped. Leave off if Gboard already shows its own voice-typing glow animation.</string>
 </resources>

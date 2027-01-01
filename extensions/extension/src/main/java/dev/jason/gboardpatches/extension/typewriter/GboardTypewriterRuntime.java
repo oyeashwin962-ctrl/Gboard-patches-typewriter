@@ -11,6 +11,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.Interpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 
@@ -59,6 +60,9 @@ public final class GboardTypewriterRuntime {
     private static boolean cachedSoundEnabled;
     private static boolean cachedAnimationEnabled;
     private static boolean cachedMicGlowEnabled;
+    private static boolean cachedGlassEnabled = true;
+    private static int cachedTheme = GboardTypewriterSettings.DEFAULT_THEME;
+    private static View glassShineView;
     private static int cachedVolume = GboardTypewriterSettings.DEFAULT_VOLUME;
     private static long lastSoundMs;
 
@@ -93,7 +97,8 @@ public final class GboardTypewriterRuntime {
             return;
         }
         refreshSettings(context);
-        if (!cachedSoundEnabled && !cachedAnimationEnabled && !cachedMicGlowEnabled) {
+        if (!cachedSoundEnabled && !cachedAnimationEnabled && !cachedMicGlowEnabled
+                && !cachedGlassEnabled) {
             return;
         }
 
@@ -118,6 +123,9 @@ public final class GboardTypewriterRuntime {
         }
         if (cachedAnimationEnabled) {
             animateKeyPress(inputView, x, y, density);
+        }
+        if (cachedGlassEnabled) {
+            showGlassShine(inputView, x, y, density);
         }
     }
 
@@ -269,13 +277,13 @@ public final class GboardTypewriterRuntime {
             inputView.animate().cancel();
             inputView.setTranslationY(0f);
             inputView.animate()
-                    .translationY(2.2f * density)
-                    .setDuration(45L)
-                    .setInterpolator(new DecelerateInterpolator())
+                    .translationY(1.6f * density)
+                    .setDuration(38L)
+                    .setInterpolator(new DecelerateInterpolator(1.6f))
                     .withEndAction(() -> inputView.animate()
                             .translationY(0f)
-                            .setDuration(110L)
-                            .setInterpolator(new OvershootInterpolator(2.2f))
+                            .setDuration(190L)
+                            .setInterpolator(SPRING)
                             .start())
                     .start();
             return;
@@ -286,17 +294,17 @@ public final class GboardTypewriterRuntime {
         target.setScaleY(1f);
         target.setTranslationY(0f);
         target.animate()
-                .scaleX(0.90f)
-                .scaleY(0.86f)
-                .translationY(3f * density)
-                .setDuration(45L)
-                .setInterpolator(new DecelerateInterpolator())
+                .scaleX(0.92f)
+                .scaleY(0.88f)
+                .translationY(2.4f * density)
+                .setDuration(38L)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
                 .withEndAction(() -> target.animate()
                         .scaleX(1f)
                         .scaleY(1f)
                         .translationY(0f)
-                        .setDuration(130L)
-                        .setInterpolator(new OvershootInterpolator(2.6f))
+                        .setDuration(220L)
+                        .setInterpolator(SPRING)
                         .start())
                 .start();
     }
@@ -318,6 +326,96 @@ public final class GboardTypewriterRuntime {
             }
         }
         return root;
+    }
+
+    /**
+     * iPhone-like damped spring: quick settle with one soft overshoot,
+     * no wobble. Pure math on the animation thread, zero allocation.
+     */
+    private static final Interpolator SPRING = input -> {
+        double t = input;
+        double decay = Math.exp(-6.5 * t);
+        return (float) (1.0 - decay * Math.cos(10.5 * t));
+    };
+
+    // ---------------------------------------------------------- glass shine
+
+    /**
+     * Glass effect: a soft radial shine blooms at the touched key and fades,
+     * like light catching a glass keycap. One reused overlay view, never
+     * intercepts touches, tinted by the selected look theme.
+     */
+    private static void showGlassShine(View inputView, float x, float y, float density) {
+        try {
+            showGlassShineInternal(inputView, x, y, density);
+        } catch (Throwable ignored) {
+            // Decorative overlay only; typing must never break.
+            try {
+                if (glassShineView != null && glassShineView.getParent() instanceof ViewGroup p) {
+                    p.removeView(glassShineView);
+                }
+            } catch (Throwable ignoredAgain) {
+            }
+            glassShineView = null;
+        }
+    }
+
+    private static void showGlassShineInternal(View inputView, float x, float y, float density) {
+        if (!(inputView instanceof ViewGroup group) || inputView.getWidth() == 0) {
+            return;
+        }
+        int size = Math.round(74f * density);
+        View shine = glassShineView;
+        if (shine == null || shine.getContext() != inputView.getContext()) {
+            shine = new View(inputView.getContext());
+            shine.setClickable(false);
+            shine.setFocusable(false);
+            glassShineView = shine;
+        }
+        int tint = glassTintForTheme(cachedTheme);
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.OVAL);
+        background.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        background.setGradientRadius(size / 2f);
+        background.setColors(new int[]{
+                Color.argb(120, Color.red(tint), Color.green(tint), Color.blue(tint)),
+                Color.argb(45, Color.red(tint), Color.green(tint), Color.blue(tint)),
+                Color.TRANSPARENT,
+        });
+        shine.setBackground(background);
+        shine.animate().cancel();
+        if (shine.getParent() != group) {
+            if (shine.getParent() instanceof ViewGroup oldParent) {
+                oldParent.removeView(shine);
+            }
+            group.addView(shine, new FrameLayout.LayoutParams(size, size));
+        } else {
+            ViewGroup.LayoutParams lp = shine.getLayoutParams();
+            if (lp == null || lp.width != size) {
+                shine.setLayoutParams(new FrameLayout.LayoutParams(size, size));
+            }
+        }
+        shine.setTranslationX(x - size / 2f);
+        shine.setTranslationY(y - size / 2f);
+        shine.setScaleX(0.55f);
+        shine.setScaleY(0.55f);
+        shine.setAlpha(1f);
+        shine.animate()
+                .scaleX(1.25f)
+                .scaleY(1.25f)
+                .alpha(0f)
+                .setDuration(230L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .start();
+    }
+
+    private static int glassTintForTheme(int theme) {
+        return switch (theme) {
+            case GboardTypewriterSettings.THEME_DARK_GLASS -> Color.rgb(170, 200, 255);
+            case GboardTypewriterSettings.THEME_VINTAGE_CREAM -> Color.rgb(255, 214, 150);
+            case GboardTypewriterSettings.THEME_IPHONE_LIGHT -> Color.rgb(255, 255, 255);
+            default -> Color.rgb(235, 240, 255); // Clack Silver
+        };
     }
 
     // ------------------------------------------------------------- mic glow
@@ -385,6 +483,8 @@ public final class GboardTypewriterRuntime {
             cachedAnimationEnabled = GboardTypewriterSettings.readAnimationEnabled(context);
             cachedMicGlowEnabled = GboardTypewriterSettings.readMicGlowEnabled(context);
             cachedVolume = GboardTypewriterSettings.readVolume(context);
+            cachedGlassEnabled = GboardTypewriterSettings.readGlassEnabled(context);
+            cachedTheme = GboardTypewriterSettings.readTheme(context);
         } catch (Throwable failure) {
             // Keep previous cached values; defaults are safe.
         }

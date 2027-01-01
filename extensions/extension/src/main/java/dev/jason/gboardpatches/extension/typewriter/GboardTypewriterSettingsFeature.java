@@ -27,6 +27,10 @@ public final class GboardTypewriterSettingsFeature
     private final String volumeSummary;
     private final String micGlowTitle;
     private final String micGlowSummary;
+    private final String glassTitle;
+    private final String glassSummary;
+    private final String themeTitle;
+    private final String themeSummary;
 
     public GboardTypewriterSettingsFeature(Context context) {
         title = text(context, R.string.gboard_patches_typewriter_title);
@@ -41,6 +45,10 @@ public final class GboardTypewriterSettingsFeature
         volumeSummary = text(context, R.string.gboard_patches_typewriter_volume_summary);
         micGlowTitle = text(context, R.string.gboard_patches_typewriter_mic_glow_title);
         micGlowSummary = text(context, R.string.gboard_patches_typewriter_mic_glow_summary);
+        glassTitle = text(context, R.string.gboard_patches_typewriter_glass_title);
+        glassSummary = text(context, R.string.gboard_patches_typewriter_glass_summary);
+        themeTitle = text(context, R.string.gboard_patches_typewriter_theme_title);
+        themeSummary = text(context, R.string.gboard_patches_typewriter_theme_summary);
     }
 
     @Override
@@ -101,6 +109,22 @@ public final class GboardTypewriterSettingsFeature
                                             value -> value + "%",
                                             value -> GboardTypewriterSettings
                                                     .writeVolume(context, value)),
+                                    new GboardPatchesSettingsContract.ToggleRow(
+                                            glassTitle,
+                                            glassSummary,
+                                            true,
+                                            GboardTypewriterSettings.readGlassEnabled(context),
+                                            value -> GboardTypewriterSettings
+                                                    .writeGlassEnabled(context, value)),
+                                    new GboardPatchesSettingsContract.SelectorRow(
+                                            themeTitle,
+                                            themeSummary,
+                                            GboardTypewriterSettings.THEME_NAMES[
+                                                    GboardTypewriterSettings.readTheme(context)],
+                                            true,
+                                            () -> GboardTypewriterSettings.writeTheme(context,
+                                                    (GboardTypewriterSettings.readTheme(context) + 1)
+                                                            % GboardTypewriterSettings.THEME_COUNT)),
                                     new GboardPatchesSettingsContract.ToggleRow(
                                             micGlowTitle,
                                             micGlowSummary,

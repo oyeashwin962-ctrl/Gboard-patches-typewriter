@@ -245,4 +245,19 @@ eval "set -- $(
         tr '\n' ' '
     )" '"$@"'
 
-exec "$JAVACMD" "$@"
+# Typewriter build diagnostics: capture output, surface errors as annotations
+LOG=$(mktemp)
+"$JAVACMD" "$@" >"$LOG" 2>&1
+CODE=$?
+cat "$LOG"
+if [ "$CODE" -ne 0 ]; then
+  grep -E "^(e:|FAILURE|What went wrong|Could not|Execution failed|> Task .* FAILED|error:)" -A2 "$LOG" | head -60 | while IFS= read -r line; do
+    esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+    echo "::error::$esc"
+  done
+  tail -25 "$LOG" | while IFS= read -r line; do
+    esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+    echo "::error::TAIL: $esc"
+  done
+fi
+exit $CODE

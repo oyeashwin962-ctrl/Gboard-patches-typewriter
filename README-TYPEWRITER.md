@@ -33,3 +33,5 @@ A keyboard sees everything you type, including passwords. Only install patched
 Gboard builds you trust. This fork's patch has not been tested on a real phone yet.
 
 Crash fix (2027-01-01): runtime is fully defensive; sounds load by resource name; any failure disables the effect instead of crashing the keyboard.
+
+<!-- build retrigger: maven 429 -->

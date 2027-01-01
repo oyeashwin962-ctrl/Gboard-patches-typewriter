@@ -1,0 +1,303 @@
+package dev.jason.gboardpatches.extension.typewriter;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.SoundPool;
+import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.FrameLayout;
+
+import java.util.Random;
+
+import dev.jason.gboardpatches.extension.R;
+import dev.jason.gboardpatches.extension.settings.GboardPatchesSettings;
+
+/**
+ * Typewriter Effect runtime.
+ *
+ * <p>Hooked as a passive observer at the start of
+ * {@code InputView.dispatchTouchEvent(MotionEvent)}: it never consumes, rewrites,
+ * or delays the event, so Gboard's own key handling, voice typing (microphone)
+ * UI and its purple glow wave animation run exactly as before.
+ *
+ * <p>Touches in the top toolbar strip (where the microphone button lives) are
+ * ignored for sound/animation, so tapping the mic never plays a clack and never
+ * animates the toolbar. An optional, default-off overlay can draw a purple glow
+ * wave along the top edge when the mic area is tapped, for builds where
+ * Gboard's own glow animation is missing; it is purely decorative, does not
+ * intercept touches, and removes itself.
+ *
+ * <p>Animation limitation: Gboard draws most keys on a shared canvas rather
+ * than as individual child views. When the touched child view is a single key
+ * it is pressed like a typewriter key lever (quick dip + spring back); when the
+ * keys are canvas-drawn the whole keyboard surface dips subtly instead. True
+ * per-key animation is not reachable through the available patch points.
+ */
+public final class GboardTypewriterRuntime {
+    private static final long SETTINGS_CACHE_MS = 500L;
+    private static final long MIN_SOUND_INTERVAL_MS = 28L;
+    private static final float TOOLBAR_STRIP_DP = 56f;
+    private static final float MIC_AREA_WIDTH_FRACTION = 0.22f;
+
+    private static final Random RANDOM = new Random();
+
+    private static SoundPool soundPool;
+    private static int[] clackIds;
+    private static int spaceId;
+    private static int enterId;
+    private static boolean soundsLoaded;
+
+    private static long lastSettingsReadMs = -SETTINGS_CACHE_MS;
+    private static boolean cachedSoundEnabled;
+    private static boolean cachedAnimationEnabled;
+    private static boolean cachedMicGlowEnabled;
+    private static int cachedVolume = GboardTypewriterSettings.DEFAULT_VOLUME;
+    private static long lastSoundMs;
+
+    private GboardTypewriterRuntime() {
+    }
+
+    /** Passive observer entry point injected by the bytecode patch. */
+    public static void onTouch(View inputView, MotionEvent event) {
+        if (inputView == null || event == null) {
+            return;
+        }
+        int action = event.getActionMasked();
+        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_POINTER_DOWN) {
+            return;
+        }
+        Context context = inputView.getContext();
+        if (context == null || !GboardPatchesSettings.isUserUnlocked(context)) {
+            return;
+        }
+        refreshSettings(context);
+        if (!cachedSoundEnabled && !cachedAnimationEnabled && !cachedMicGlowEnabled) {
+            return;
+        }
+
+        int pointerIndex = event.getActionIndex();
+        float x = event.getX(pointerIndex);
+        float y = event.getY(pointerIndex);
+        float density = inputView.getResources().getDisplayMetrics().density;
+        boolean inToolbarStrip = y < TOOLBAR_STRIP_DP * density;
+
+        if (inToolbarStrip) {
+            // Microphone / toolbar area: never clack, never animate. Optionally
+            // show the decorative purple glow wave along the top edge.
+            if (cachedMicGlowEnabled
+                    && x > inputView.getWidth() * (1f - MIC_AREA_WIDTH_FRACTION)) {
+                showMicGlowWave(inputView, density);
+            }
+            return;
+        }
+
+        if (cachedSoundEnabled) {
+            playKeySound(context, inputView, x, y);
+        }
+        if (cachedAnimationEnabled) {
+            animateKeyPress(inputView, x, y, density);
+        }
+    }
+
+    // ------------------------------------------------------------------ sound
+
+    private static void playKeySound(Context context, View inputView, float x, float y) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastSoundMs < MIN_SOUND_INTERVAL_MS) {
+            return;
+        }
+        AudioManager audioManager =
+                (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager != null
+                && audioManager.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+            return;
+        }
+        ensureSoundPool(context);
+        if (soundPool == null || !soundsLoaded) {
+            return;
+        }
+        lastSoundMs = now;
+        float volume = cachedVolume / 100f;
+        int soundId = pickSoundId(inputView, x, y);
+        if (soundId != 0) {
+            float rate = 0.96f + RANDOM.nextFloat() * 0.08f;
+            soundPool.play(soundId, volume, volume, 1, 0, rate);
+        }
+    }
+
+    /**
+     * Bottom-row centre plays the spacebar thock and bottom-row far right the
+     * enter clack + margin bell; every other key cycles the clack variants.
+     * Position is a heuristic because the observer does not know which logical
+     * key was pressed.
+     */
+    private static int pickSoundId(View inputView, float x, float y) {
+        int width = inputView.getWidth();
+        int height = inputView.getHeight();
+        if (width > 0 && height > 0 && y > height * 0.82f) {
+            float xFraction = x / width;
+            if (xFraction > 0.88f) {
+                return enterId;
+            }
+            if (xFraction > 0.30f && xFraction < 0.70f) {
+                return spaceId;
+            }
+        }
+        return clackIds[RANDOM.nextInt(clackIds.length)];
+    }
+
+    private static synchronized void ensureSoundPool(Context context) {
+        if (soundPool != null) {
+            return;
+        }
+        AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        soundPool = new SoundPool.Builder()
+                .setMaxStreams(6)
+                .setAudioAttributes(attributes)
+                .build();
+        Context appContext = context.getApplicationContext();
+        clackIds = new int[]{
+                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_1, 1),
+                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_2, 1),
+                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_3, 1),
+                soundPool.load(appContext, R.raw.gboard_patches_typewriter_clack_4, 1),
+        };
+        spaceId = soundPool.load(appContext, R.raw.gboard_patches_typewriter_space, 1);
+        enterId = soundPool.load(appContext, R.raw.gboard_patches_typewriter_enter, 1);
+        soundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
+            if (status == 0) {
+                soundsLoaded = true;
+            }
+        });
+    }
+
+    // -------------------------------------------------------------- animation
+
+    private static void animateKeyPress(View inputView, float x, float y, float density) {
+        View target = deepestChildAt(inputView, x, y);
+        if (target == null || target == inputView
+                || target.getWidth() > inputView.getWidth() * 0.6f) {
+            // Canvas-drawn keys: dip the whole keyboard surface like a
+            // typewriter carriage settling, then spring back.
+            inputView.animate().cancel();
+            inputView.setTranslationY(0f);
+            inputView.animate()
+                    .translationY(2.2f * density)
+                    .setDuration(45L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> inputView.animate()
+                            .translationY(0f)
+                            .setDuration(110L)
+                            .setInterpolator(new OvershootInterpolator(2.2f))
+                            .start())
+                    .start();
+            return;
+        }
+        // A real key view: press it down like a typewriter key lever.
+        target.animate().cancel();
+        target.setScaleX(1f);
+        target.setScaleY(1f);
+        target.setTranslationY(0f);
+        target.animate()
+                .scaleX(0.90f)
+                .scaleY(0.86f)
+                .translationY(3f * density)
+                .setDuration(45L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> target.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .translationY(0f)
+                        .setDuration(130L)
+                        .setInterpolator(new OvershootInterpolator(2.6f))
+                        .start())
+                .start();
+    }
+
+    private static View deepestChildAt(View root, float x, float y) {
+        if (!(root instanceof ViewGroup group)) {
+            return root;
+        }
+        for (int i = group.getChildCount() - 1; i >= 0; i--) {
+            View child = group.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            float childX = x - child.getLeft();
+            float childY = y - child.getTop();
+            if (childX >= 0 && childY >= 0
+                    && childX < child.getWidth() && childY < child.getHeight()) {
+                return deepestChildAt(child, childX, childY);
+            }
+        }
+        return root;
+    }
+
+    // ------------------------------------------------------------- mic glow
+
+    /**
+     * Decorative purple glow wave along the keyboard's top edge, mirroring the
+     * look of Gboard's voice-typing glow. Default off; only for builds where
+     * the built-in animation is missing. Never intercepts touches.
+     */
+    private static void showMicGlowWave(View inputView, float density) {
+        if (!(inputView instanceof ViewGroup group) || inputView.getWidth() == 0) {
+            return;
+        }
+        View glow = new View(inputView.getContext());
+        GradientDrawable background = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{
+                        Color.TRANSPARENT,
+                        Color.argb(140, 150, 90, 255),
+                        Color.argb(230, 190, 130, 255),
+                        Color.argb(140, 150, 90, 255),
+                        Color.TRANSPARENT,
+                });
+        glow.setBackground(background);
+        glow.setClickable(false);
+        glow.setFocusable(false);
+        int height = Math.max(2, Math.round(5f * density));
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, height);
+        glow.setLayoutParams(params);
+        glow.setAlpha(0f);
+        glow.setScaleX(0.35f);
+        group.addView(glow);
+        glow.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .setDuration(260L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> glow.animate()
+                        .alpha(0f)
+                        .setDuration(520L)
+                        .withEndAction(() -> group.removeView(glow))
+                        .start())
+                .start();
+    }
+
+    // --------------------------------------------------------------- settings
+
+    private static void refreshSettings(Context context) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastSettingsReadMs < SETTINGS_CACHE_MS) {
+            return;
+        }
+        lastSettingsReadMs = now;
+        cachedSoundEnabled = GboardTypewriterSettings.readSoundEnabled(context);
+        cachedAnimationEnabled = GboardTypewriterSettings.readAnimationEnabled(context);
+        cachedMicGlowEnabled = GboardTypewriterSettings.readMicGlowEnabled(context);
+        cachedVolume = GboardTypewriterSettings.readVolume(context);
+    }
+}
